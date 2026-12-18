@@ -9,6 +9,9 @@ namespace llmtop {
 struct Options {
   std::string llamacpp_url = "http://127.0.0.1:8080";
   std::string ollama_url = "http://127.0.0.1:11434";
+  // sent as ?model=<id> on /metrics, /slots and /props — required by llama.cpp
+  // router mode (--models-dir), ignored by single-model servers
+  std::string model;
   bool no_nvml = false;
   bool demo = false;
   bool version = false;
@@ -24,6 +27,9 @@ inline std::string usage() {
       "Usage: llmtop [options]\n"
       "\n"
       "  --llamacpp-url <url>  llama.cpp server base URL (default http://127.0.0.1:8080)\n"
+      "  --model <id>          llama.cpp model id, sent as ?model=<id> to the server's\n"
+      "                        /metrics, /slots and /props (required by router mode\n"
+      "                        --models-dir, ignored by single-model servers)\n"
       "  --ollama-url <url>    Ollama base URL            (default http://127.0.0.1:11434)\n"
       "  --no-nvml             disable GPU telemetry\n"
       "  --demo                run with a fake data generator (no GPU/servers needed)\n"
@@ -49,6 +55,10 @@ inline Options parse_cli(int argc, const char* const* argv) {
       const char* v = value();
       if (!v) return o;
       o.llamacpp_url = v;
+    } else if (a == "--model") {
+      const char* v = value();
+      if (!v) return o;
+      o.model = v;
     } else if (a == "--ollama-url") {
       const char* v = value();
       if (!v) return o;

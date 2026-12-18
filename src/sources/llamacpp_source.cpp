@@ -3,6 +3,7 @@
 #include <cpr/cpr.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <mutex>
@@ -29,6 +30,53 @@ std::int64_t get_int(const nlohmann::json& j, const char* key,
                      std::int64_t fallback) {
   auto it = j.find(key);
   return it != j.end() && it->is_number() ? it->get<std::int64_t>() : fallback;
+}
+
+// Percent-encode a query-parameter value (RFC 3986 unreserved chars kept).
+std::string url_encode(const std::string& s) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char c : s) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += static_cast<char>(c);
+    } else {
+      out += '%';
+      out += kHex[c >> 4];
+      out += kHex[c & 0xF];
+    }
+  }
+  return out;
+}
+
+// llama.cpp's router mode answers 400 with {"error":{"message":"…"}} when the
+// ?model= param is missing, unknown or not loaded — surface that message so
+// the panel explains *why* instead of blaming a disabled endpoint.
+std::string error_message(const std::string& body) {
+  try {
+    auto j = nlohmann::json::parse(body);
+    if (!j.is_object() || !j.contains("error"))
+      return {};
+    const auto& e = j["error"];
+    if (e.is_object() && e.contains("message") && e["message"].is_string())
+      return e["message"].get<std::string>();
+    if (e.is_string())
+      return e.get<std::string>();
+  } catch (const nlohmann::json::exception&) {
+  }
+  return {};
+}
+
+// One-line explanation for a non-200 answer from /slots or /metrics: the
+// server's own reason on 400s, the usual "start it with <flag>" otherwise.
+std::string endpoint_note(const cpr::Response& r, const char* endpoint,
+                          const char* flag) {
+  if (r.status_code == 400) {
+    auto msg = error_message(r.text);
+    if (!msg.empty())
+      return std::string{endpoint} + ": " + msg;
+  }
+  return std::string{endpoint} + " disabled — start the server with " + flag;
 }
 
 struct SlotData {
@@ -151,8 +199,14 @@ std::string pretty_model_name(std::string name) {
 
 }  // namespace
 
-LlamaCppSource::LlamaCppSource(AppState& state, std::string base_url)
-    : Source(state), base_(std::move(base_url)) {}
+LlamaCppSource::LlamaCppSource(AppState& state, std::string base_url,
+                               std::string model_id)
+    : Source(state), base_(std::move(base_url)) {
+  // The router auto-loads models on demand; autoload=false keeps polling
+  // non-invasive so monitoring never triggers a load or an LRU eviction.
+  if (!model_id.empty())
+    model_query_ = "?model=" + url_encode(model_id) + "&autoload=false";
+}
 
 void LlamaCppSource::poll() {
   using clock = std::chrono::steady_clock;
@@ -163,8 +217,8 @@ void LlamaCppSource::poll() {
   // --- /slots ---
   bool have_slots = false;
   std::vector<SlotData> slots;
-  auto rs = cpr::Get(cpr::Url{base_ + "/slots"}, cpr::Timeout{kTimeoutMs},
-                     cpr::ConnectTimeout{kTimeoutMs});
+  auto rs = cpr::Get(cpr::Url{base_ + "/slots" + model_query_},
+                     cpr::Timeout{kTimeoutMs}, cpr::ConnectTimeout{kTimeoutMs});
   if (rs.error.code == cpr::ErrorCode::OK && rs.status_code > 0) {
     reachable = true;
     if (rs.status_code == 200) {
@@ -175,7 +229,7 @@ void LlamaCppSource::poll() {
         note = "/slots returned malformed JSON";
       }
     } else {
-      note = "/slots disabled — start the server with --slots";
+      note = endpoint_note(rs, "/slots", "--slots");
     }
   } else {
     error = short_error(rs.error);
@@ -234,8 +288,8 @@ void LlamaCppSource::poll() {
   double metrics_gen = 0, metrics_prompt = 0, kv_ratio = -1;
   std::int64_t kv_tokens = -1;
   int processing = 0, deferred = 0;
-  auto rm = cpr::Get(cpr::Url{base_ + "/metrics"}, cpr::Timeout{kTimeoutMs},
-                     cpr::ConnectTimeout{kTimeoutMs});
+  auto rm = cpr::Get(cpr::Url{base_ + "/metrics" + model_query_},
+                     cpr::Timeout{kTimeoutMs}, cpr::ConnectTimeout{kTimeoutMs});
   if (rm.error.code == cpr::ErrorCode::OK && rm.status_code > 0) {
     reachable = true;
     if (rm.status_code == 200) {
@@ -263,8 +317,10 @@ void LlamaCppSource::poll() {
       processing = static_cast<int>(metric(m, "llamacpp:requests_processing", 0));
       deferred = static_cast<int>(metric(m, "llamacpp:requests_deferred", 0));
     } else if (note.empty()) {
-      note = "/metrics disabled — start the server with --metrics";
-    } else {
+      note = endpoint_note(rm, "/metrics", "--metrics");
+    } else if (!(rs.status_code == 400 && rm.status_code == 400)) {
+      // both 400s mean the router rejected the ?model= param — the /slots
+      // note already says why; only fall back to the generic hint otherwise
       note = "/slots and /metrics disabled — start the server with --slots --metrics";
     }
   } else if (!reachable) {
@@ -276,8 +332,8 @@ void LlamaCppSource::poll() {
   // out not to exist — during model load the server is reachable but answers
   // /props with 503, and we must not give up on that.
   if (reachable && !props_tried_) {
-    auto rp = cpr::Get(cpr::Url{base_ + "/props"}, cpr::Timeout{kTimeoutMs},
-                       cpr::ConnectTimeout{kTimeoutMs});
+    auto rp = cpr::Get(cpr::Url{base_ + "/props" + model_query_},
+                       cpr::Timeout{kTimeoutMs}, cpr::ConnectTimeout{kTimeoutMs});
     if (rp.error.code == cpr::ErrorCode::OK) {
       if (rp.status_code == 200) {
         props_tried_ = true;

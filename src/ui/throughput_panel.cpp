@@ -60,6 +60,17 @@ Element render_throughput_panel(const Snapshot& s) {
       text(strf("%6.0f", L.prompt_tps)) | bold | color(Color::Magenta),
       text(" tok/s") | dim,
   }));
+  // Token totals right under PROMPT: same clipping behaviour — on a short
+  // window they vanish with the rest of the column instead of persisting.
+  auto total_row = [](const char* label, std::int64_t v) {
+    return text(strf("%-14s%6s", label, format_tokens(v).c_str())) | dim;
+  };
+  left_rows.push_back(total_row("session gen", L.session_gen_tokens));
+  left_rows.push_back(total_row("session prompt", L.session_prompt_tokens));
+  if (L.server_gen_tokens >= 0 && L.server_prompt_tokens >= 0) {
+    left_rows.push_back(total_row("server gen", L.server_gen_tokens));
+    left_rows.push_back(total_row("server prompt", L.server_prompt_tokens));
+  }
   if (L.kv_ratio >= 0) {
     std::string kv_label = strf(" %3.0f%%", L.kv_ratio * 100);
     if (L.kv_tokens >= 0) {
@@ -106,18 +117,6 @@ Element render_throughput_panel(const Snapshot& s) {
 
   Elements body_rows;
   body_rows.push_back(hbox({left, separator() | dim, graphs}) | flex);
-  // Discreet token totals: what llmtop has seen since it launched, and what
-  // the server has counted since it started (/metrics, flushed per request).
-  body_rows.push_back(text(strf("%-8s%s gen · %s prompt tokens", "session",
-                                format_tokens(L.session_gen_tokens).c_str(),
-                                format_tokens(L.session_prompt_tokens).c_str())) |
-                      dim);
-  if (L.server_gen_tokens >= 0 && L.server_prompt_tokens >= 0)
-    body_rows.push_back(
-        text(strf("%-8s%s gen · %s prompt tokens", "server",
-                  format_tokens(L.server_gen_tokens).c_str(),
-                  format_tokens(L.server_prompt_tokens).c_str())) |
-        dim);
   if (!L.note.empty())
     body_rows.push_back(text(L.note) | color(Color::Yellow) | dim);
   return panel_window("2 · THROUGHPUT", vbox(std::move(body_rows)) | flex,

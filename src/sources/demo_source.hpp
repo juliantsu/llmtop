@@ -28,6 +28,8 @@ class DemoSource final : public Source {
     std::int64_t n_ctx = 8192;
     double prompt_rate = 0;    // tokens/s while in Prompt
     double gen_base = 0;       // tokens/s baseline while in Gen
+    double task_prompt = 0;    // prompt tokens of the current task
+    double task_gen = 0;       // generated tokens of the current task
   };
 
   double uniform(double a, double b);
@@ -42,6 +44,11 @@ class DemoSource final : public Source {
   double gen_smooth_ = 0;
   double prompt_smooth_ = 0;
   double unload_in_ = 300;
+  double session_gen_ = 0;       // tokens since llmtop started
+  double session_prompt_ = 0;
+  // the fake server has been up for days: pre-seeded cumulative counters
+  double server_gen_ = 1.2e6;
+  double server_prompt_ = 3.4e6;
 };
 
 }  // namespace llmtop

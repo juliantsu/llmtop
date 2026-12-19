@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -16,6 +17,16 @@ std::string format_tps(double v) {
   if (v >= 100)
     return strf("%.0f", v);
   return strf("%.1f", v);
+}
+
+// "12.3k" / "1.2M" — same abbreviations as the KV-cache gauge.
+std::string format_tokens(std::int64_t v) {
+  double x = static_cast<double>(v);
+  if (x >= 1e6)
+    return strf("%.1fM", x / 1e6);
+  if (x >= 1e3)
+    return strf("%.1fk", x / 1e3);
+  return std::to_string(v);
 }
 
 Element offline_body(const LlamaState& L) {
@@ -95,6 +106,18 @@ Element render_throughput_panel(const Snapshot& s) {
 
   Elements body_rows;
   body_rows.push_back(hbox({left, separator() | dim, graphs}) | flex);
+  // Discreet token totals: what llmtop has seen since it launched, and what
+  // the server has counted since it started (/metrics, flushed per request).
+  body_rows.push_back(text(strf("%-8s%s gen · %s prompt tokens", "session",
+                                format_tokens(L.session_gen_tokens).c_str(),
+                                format_tokens(L.session_prompt_tokens).c_str())) |
+                      dim);
+  if (L.server_gen_tokens >= 0 && L.server_prompt_tokens >= 0)
+    body_rows.push_back(
+        text(strf("%-8s%s gen · %s prompt tokens", "server",
+                  format_tokens(L.server_gen_tokens).c_str(),
+                  format_tokens(L.server_prompt_tokens).c_str())) |
+        dim);
   if (!L.note.empty())
     body_rows.push_back(text(L.note) | color(Color::Yellow) | dim);
   return panel_window("2 · THROUGHPUT", vbox(std::move(body_rows)) | flex,

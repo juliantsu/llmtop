@@ -47,6 +47,8 @@ void DemoSource::poll() {
           s.phase = Phase::Prompt;
           s.phase_left = uniform(0.4, 2.4);
           s.prompt_rate = std::max(300.0, gauss(1150, 180));
+          s.task_prompt = 0;
+          s.task_gen = 0;
           if (uniform(0, 1) < 0.5)
             s.n_past = 0;  // half the requests reuse the prompt cache
         }
@@ -54,6 +56,8 @@ void DemoSource::poll() {
       case Phase::Prompt: {
         double rate = s.prompt_rate * (1.0 + gauss(0, 0.06));
         s.n_past += rate * dt;
+        s.task_prompt += rate * dt;
+        session_prompt_ += rate * dt;
         prompt_total += rate;
         if (s.phase_left <= 0) {
           s.phase = Phase::Gen;
@@ -69,8 +73,16 @@ void DemoSource::poll() {
                       (1.0 + gauss(0, 0.04));
         rate = std::max(5.0, rate);
         s.n_past += rate * dt;
+        s.task_gen += rate * dt;
+        session_gen_ += rate * dt;
         gen_total += rate;
         if (s.phase_left <= 0 || s.n_past > 0.95 * static_cast<double>(s.n_ctx)) {
+          // request complete — like the /metrics counters, the server-side
+          // totals only flush once per request
+          server_gen_ += s.task_gen;
+          server_prompt_ += s.task_prompt;
+          s.task_prompt = 0;
+          s.task_gen = 0;
           s.phase = Phase::Idle;
           s.phase_left = uniform(1.0, 9.0);
         }
@@ -147,6 +159,10 @@ void DemoSource::poll() {
   L.kv_ratio = kv_ratio;
   L.kv_tokens = static_cast<std::int64_t>(kv_tokens);
   L.requests_processing = busy;
+  L.session_gen_tokens = static_cast<std::int64_t>(session_gen_);
+  L.session_prompt_tokens = static_cast<std::int64_t>(session_prompt_);
+  L.server_gen_tokens = static_cast<std::int64_t>(server_gen_);
+  L.server_prompt_tokens = static_cast<std::int64_t>(server_prompt_);
   L.gen_history.push(static_cast<float>(gen_smooth_));
   L.prompt_history.push(static_cast<float>(prompt_smooth_));
 

@@ -26,6 +26,8 @@ class LlamaCppSource final : public Source {
   struct SlotTrack {
     std::int64_t id_task = -1;
     std::int64_t n_decoded = 0;
+    std::int64_t n_prompt = 0;        // prompt size of the tracked task
+    std::int64_t n_prompt_cache = 0;  // of those, prompt-cache hits
     bool decoding_seen = false;  // current task has produced tokens
     std::chrono::steady_clock::time_point task_start{};
   };
@@ -39,6 +41,7 @@ class LlamaCppSource final : public Source {
   bool have_prev_metrics_ = false;
   double prev_predicted_total_ = 0;
   double prev_prompt_total_ = 0;
+  bool prev_prompt_valid_ = false;  // last /metrics poll reported the prompt counter
   std::chrono::steady_clock::time_point prev_metrics_time_{};
   double gen_smooth_ = 0;
   double prompt_smooth_ = 0;

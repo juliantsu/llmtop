@@ -83,6 +83,13 @@ struct LlamaState {
   std::int64_t kv_tokens = -1;
   int requests_processing = 0;
   int requests_deferred = 0;
+  // token counters; "session" accumulates the deltas llmtop observed since
+  // launch, "server" is the raw /metrics counter value since the server
+  // started (-1 = not exposed by this server build)
+  std::int64_t session_gen_tokens = 0;
+  std::int64_t session_prompt_tokens = 0;
+  std::int64_t server_gen_tokens = -1;
+  std::int64_t server_prompt_tokens = -1;
   RingBuffer gen_history;
   RingBuffer prompt_history;
 };

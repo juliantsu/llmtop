@@ -16,9 +16,12 @@ screen.
   power draw vs. limit, SM/memory clocks. Multi-GPU supported.
 - **Throughput (llama.cpp)** — big live tokens/s number, separate scrolling
   graphs for generation and prompt processing, KV-cache usage, active/queued
-  requests. Rates are computed live from per-slot token counters (`/slots`),
-  so the graph moves *while* a request streams — not only when it completes
-  (the `/metrics` counters, used as fallback, only flush per request).
+  requests, and discreet gen/prompt token totals: what llmtop has counted
+  since it launched (live, from `/slots`) and what the server has counted
+  since it started (`/metrics`, flushed per request). Rates are computed live
+  from per-slot token counters (`/slots`), so the graph moves *while* a
+  request streams — not only when it completes (the `/metrics` counters, used
+  as fallback, only flush per request).
 - **Slots & models** — the loaded llama.cpp model and every slot with its
   state and a context-fill mini-gauge, plus each Ollama-resident model with
   its VRAM footprint and time until unload.

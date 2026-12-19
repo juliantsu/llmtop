@@ -16,9 +16,14 @@ namespace llmtop {
 // completes, which would render a live generation as zero followed by one
 // huge spike. Counter deltas remain as fallback for servers without slot
 // token counts.
+//
+// `model_id` is sent as ?model=<id> (with autoload=false) on every GET:
+// llama.cpp's router mode (--models-dir) requires it and answers 400 without
+// it, while single-model servers ignore it. Empty by default.
 class LlamaCppSource final : public Source {
  public:
-  LlamaCppSource(AppState& state, std::string base_url);
+  LlamaCppSource(AppState& state, std::string base_url,
+                 std::string model_id = {});
 
   void poll() override;
 
@@ -31,6 +36,7 @@ class LlamaCppSource final : public Source {
   };
 
   std::string base_;
+  std::string model_query_;  // "?model=<id>&autoload=false" when --model was given
   std::string model_;       // fetched from /props once per online phase
   bool props_tried_ = false;
   std::unordered_map<int, SlotTrack> track_;

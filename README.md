@@ -51,6 +51,8 @@ builds/runs on macOS (without GPU telemetry).
 llmtop [options]
 
   --llamacpp-url <url>  llama.cpp server base URL (default http://127.0.0.1:8080)
+  --model <id>          llama.cpp model id, sent as ?model=<id> to the server's
+                        /metrics, /slots and /props (router mode, see below)
   --ollama-url <url>    Ollama base URL            (default http://127.0.0.1:11434)
   --no-nvml             disable GPU telemetry
   --demo                run with a fake data generator (no GPU/servers needed)
@@ -74,6 +76,22 @@ llama-server -m model.gguf --slots --metrics
 
 Without `--slots`/`--metrics` llmtop still runs and tells you which flag is
 missing. Ollama needs no configuration — `/api/ps` is always available.
+
+### llama.cpp router mode (`--models-dir`)
+
+When `llama-server` runs with `--models-dir`, the monitoring endpoints require
+the model id as a query parameter (`/metrics?model={model_id}`) and answer
+`400 model name is missing` without it. Pass the id to llmtop:
+
+```sh
+llmtop --model my-model.gguf
+```
+
+llmtop then sends `?model=<id>&autoload=false` on `/metrics`, `/slots` and
+`/props`, so polling only reports models that are already loaded and never
+triggers a load or an LRU eviction. The id may be a file name from the models
+directory, a cache tag, or an alias. Single-model servers ignore the
+parameter, so `--model` is harmless there too.
 
 ### Demo mode
 

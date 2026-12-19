@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
   } else {
     if (!opts.no_nvml)
       sources.push_back(std::make_unique<NvmlSource>(state));
-    sources.push_back(std::make_unique<LlamaCppSource>(state, opts.llamacpp_url));
+    sources.push_back(std::make_unique<LlamaCppSource>(state, opts.llamacpp_url, opts.model));
     sources.push_back(std::make_unique<OllamaSource>(state, opts.ollama_url));
   }
 

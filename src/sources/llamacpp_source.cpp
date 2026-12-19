@@ -189,6 +189,10 @@ void LlamaCppSource::poll() {
           : 0.0;
   bool slot_counters = false;
   double slot_gen_rate = 0, slot_prompt_rate = 0;
+  // tokens observed since llmtop started; the /slots deltas are the primary
+  // source (they move live), /metrics deltas are the fallback for servers
+  // that don't report per-slot token counts
+  std::int64_t session_gen_delta = 0, session_prompt_delta = 0;
   if (have_slots) {
     std::int64_t gen_tokens = 0;
     for (const auto& d : slots) {
@@ -197,11 +201,24 @@ void LlamaCppSource::poll() {
       slot_counters = true;
       SlotTrack& t = track_[d.ui.id];
       if (d.id_task != t.id_task) {
+        // The tracked task is gone: if it never produced a token (interrupted
+        // request, max_tokens=0) the first-token transition below never
+        // credited its prompt — credit it now.
+        if (t.id_task >= 0 && !t.decoding_seen)
+          session_prompt_delta +=
+              std::max<std::int64_t>(t.n_prompt - t.n_prompt_cache, 0);
         t.id_task = d.id_task;
         t.task_start = now;
         t.decoding_seen = d.n_decoded > 0;
-        if (d.ui.processing && d.n_decoded > 0)
+        t.n_prompt = d.n_prompt;
+        t.n_prompt_cache = d.n_prompt_cache;
+        if (d.ui.processing && d.n_decoded > 0) {
           gen_tokens += d.n_decoded;  // task started and decoded since last poll
+          // the prompt was evaluated entirely between polls — mirror the
+          // first-token credit so short tasks aren't missed
+          session_prompt_delta +=
+              std::max<std::int64_t>(d.n_prompt - d.n_prompt_cache, 0);
+        }
         t.n_decoded = std::max<std::int64_t>(d.n_decoded, 0);
       } else {
         if (d.n_decoded > t.n_decoded)
@@ -215,11 +232,13 @@ void LlamaCppSource::poll() {
           if (ptok == 0)
             ptok = d.n_prompt_processed;
           slot_prompt_rate += static_cast<double>(ptok) / pdt;
+          session_prompt_delta += ptok;
           t.decoding_seen = true;
         }
         t.n_decoded = std::max(t.n_decoded, d.n_decoded);
       }
     }
+    session_gen_delta = gen_tokens;
     if (slots_dt > 0.05)
       slot_gen_rate = static_cast<double>(gen_tokens) / slots_dt;
     prev_slots_time_ = now;
@@ -233,6 +252,7 @@ void LlamaCppSource::poll() {
   bool have_metrics = false;
   double metrics_gen = 0, metrics_prompt = 0, kv_ratio = -1;
   std::int64_t kv_tokens = -1;
+  std::int64_t server_gen = -1, server_prompt = -1;
   int processing = 0, deferred = 0;
   auto rm = cpr::Get(cpr::Url{base_ + "/metrics"}, cpr::Timeout{kTimeoutMs},
                      cpr::ConnectTimeout{kTimeoutMs});
@@ -250,13 +270,32 @@ void LlamaCppSource::poll() {
           metrics_gen = std::max(0.0, (predicted_total - prev_predicted_total_) / dt);
           metrics_prompt = std::max(0.0, (prompt_total - prev_prompt_total_) / dt);
         }
+        // Session fallback: when /slots doesn't report token counts, the
+        // counter deltas are the only source. A negative delta means the
+        // server restarted — skip it, the baseline re-syncs below on its own.
+        if (!slot_counters) {
+          std::int64_t gd =
+              static_cast<std::int64_t>(predicted_total - prev_predicted_total_);
+          if (gd >= 0)
+            session_gen_delta += gd;
+          if (prompt_total >= 0 && prev_prompt_valid_) {
+            std::int64_t pd =
+                static_cast<std::int64_t>(prompt_total - prev_prompt_total_);
+            if (pd >= 0)
+              session_prompt_delta += pd;
+          }
+        }
       }
       if (predicted_total >= 0) {
         prev_predicted_total_ = predicted_total;
         prev_prompt_total_ = std::max(0.0, prompt_total);
+        prev_prompt_valid_ = prompt_total >= 0;
         prev_metrics_time_ = mnow;
         have_prev_metrics_ = true;
+        server_gen = static_cast<std::int64_t>(predicted_total);
       }
+      if (prompt_total >= 0)
+        server_prompt = static_cast<std::int64_t>(prompt_total);
       kv_ratio = metric(m, "llamacpp:kv_cache_usage_ratio", -1);
       double kvt = metric(m, "llamacpp:kv_cache_tokens", -1);
       kv_tokens = kvt < 0 ? -1 : static_cast<std::int64_t>(kvt);
@@ -335,6 +374,14 @@ void LlamaCppSource::poll() {
   L.kv_tokens = kv_tokens;
   L.requests_processing = processing;
   L.requests_deferred = deferred;
+  // session totals survive disconnects; server totals keep their last known
+  // value while /metrics is briefly unreachable
+  L.session_gen_tokens += session_gen_delta;
+  L.session_prompt_tokens += session_prompt_delta;
+  if (server_gen >= 0)
+    L.server_gen_tokens = server_gen;
+  if (server_prompt >= 0)
+    L.server_prompt_tokens = server_prompt;
   L.gen_history.push(static_cast<float>(gen_smooth_));
   L.prompt_history.push(static_cast<float>(prompt_smooth_));
 }
